@@ -27,10 +27,6 @@ const baseUrl = getApiBaseUrl();
 // Generic response type for API responses with explicit payload contracts.
 type ApiResponse<T = unknown> = T;
 
-interface RefreshResponse {
-  accessToken: string;
-}
-
 interface ReadingProgressSnapshot {
   _id?: string;
   userId?: string;

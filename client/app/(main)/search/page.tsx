@@ -65,6 +65,7 @@ function BookCardSkeleton() {
 }
 
 function SearchPageContent() {
+  const [filters,setFilters]=React.useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
   const dropdownRef = React.useRef<HTMLDivElement | null>(null);
@@ -148,7 +149,7 @@ function SearchPageContent() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 lg:py-10">
-      <div className="rounded-3xl bg-gradient-to-r from-blue-50 via-white to-sky-50 p-6 shadow-sm ring-1 ring-blue-100">
+      <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-blue-100">
         <h1 className="text-3xl font-bold text-gray-900">Search the library</h1>
         <p className="mt-2 text-sm text-gray-500">
           Find books by title, author, topic, language, or popularity.
@@ -225,8 +226,9 @@ function SearchPageContent() {
         </div>
       </div>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <aside className="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <button className="secondary mt-4 filter-toggle" aria-expanded={filters} onClick={()=>setFilters(!filters)}>Filters and sort {filters?"−":"+"}</button>
+      <div className="mt-5 grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <aside className={ (filters?"":"hidden lg:block ")+"space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm"}>
           <div>
             <label htmlFor="genre-filter" className="mb-2 block text-sm font-medium text-gray-700">
               Genre
@@ -343,8 +345,8 @@ function SearchPageContent() {
             <>
               <p className="mb-6 text-sm text-gray-500">
                 {q
-                  ? `Results for "${q}" — ${searchQuery.data?.total ?? 0} books found`
-                  : `${searchQuery.data?.total ?? 0} books`}
+                  ? `Results for "${q}" — ${searchQuery.data?.total ?? 0} book${searchQuery.data?.total === 1 ? "" : "s"} found`
+                  : `${searchQuery.data?.total ?? 0} book${searchQuery.data?.total === 1 ? "" : "s"}`}
               </p>
 
               {searchQuery.data && searchQuery.data.total === 0 ? (

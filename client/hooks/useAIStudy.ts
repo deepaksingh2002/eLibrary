@@ -1,5 +1,5 @@
 "use client"
-import { useMemo, useState, useEffect, useCallback } from "react"
+import { useMemo, useState, useCallback } from "react"
 import { useAuthStore } from "../store/authStore"
 import { useGetAiStudyMcqQuery, useGetAiStudyKeyPointsQuery, useGetAiStudyStatusQuery, useGetAiStudyChapterIndexQuery } from "../store/services/api"
 
@@ -88,13 +88,13 @@ export function useAIStudy(bookId: string) {
   const closePanel = useCallback(() => setIsOpen(false), [])
 
   const chapterIndexQuery = useGetAiStudyChapterIndexQuery(bookId, {
-    skip: !(isOpen && !!bookId && isAuthenticated),
+    skip: !(!!bookId && isAuthenticated),
     refetchOnMountOrArgChange: false,
   })
 
   const chapterIndexLoading = chapterIndexQuery.isLoading || chapterIndexQuery.isFetching
-  const shouldFetchMcq = isOpen && activeTab === "mcq" && !!bookId && isAuthenticated && !chapterIndexLoading
-  useEffect(() => { setSelectedChapter("") }, [bookId])
+  const shouldFetchMcq = isOpen && !!bookId && isAuthenticated && !chapterIndexLoading
+
 
   const mcqQuery = useGetAiStudyMcqQuery(
     {
@@ -138,6 +138,7 @@ export function useAIStudy(bookId: string) {
       keyPoints: () => setKeyPointsNonce((value) => value + 1),
       status: statusQuery.refetch,
     },
+    chapterIndexLoading,
     chapterOptions: useMemo<ChapterOption[]>(() => {
       const chapterIndexOptions = chapterIndexQuery.data?.chapterIndex?.chapters?.map((chapter) => {
         let label = chapter.title || `Chapter ${chapter.number}`
@@ -162,7 +163,7 @@ export function useAIStudy(bookId: string) {
     chapterIndex: chapterIndexQuery.data?.chapterIndex?.chapters || [],
     mcq: {
       questions: (mcqData?.questions || []) as MCQQuestion[],
-      isLoading: mcqQuery.isLoading || mcqQuery.isFetching,
+      isLoading: chapterIndexLoading || mcqQuery.isLoading || mcqQuery.isFetching,
       cached: mcqData?.cached || false,
       basedOnPDF: mcqData?.basedOnPDF || false,
       fallbackUsed: mcqData?.fallbackUsed || false,

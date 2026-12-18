@@ -1,5 +1,6 @@
 "use client";
 
+import {Brand} from "./Edition";
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -40,27 +41,21 @@ export const Navbar: React.FC = () => {
     setMobileMenuOpen(false);
   };
 
+  if (pathname.endsWith("/read")) return null;
   const navLinks = [
-    { href: "/", label: "Home" },
-    { href: "/search", label: "Search" },
+    { href: isAuthenticated ? "/dashboard" : "/demo", label: isAuthenticated ? "Dashboard" : "Try a sample" },
+    { href: "/search", label: "Library" },
     ...(user?.role === "admin" ? [{ href: "/admin", label: "Admin" }] : []),
   ];
 
   return (
     <>
-      <nav className="fixed top-0 z-50 w-full border-b bg-white shadow-sm">
+      <nav className="site-nav fixed top-0 z-50 w-full border-b border-stone-200 bg-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex h-16 items-center justify-between gap-4">
             {/* Logo + desktop nav */}
             <div className="flex flex-shrink-0 items-center gap-6">
-              <Link
-                href="/"
-                className="rounded font-bold text-xl text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                aria-label="eLibrary Home"
-              >
-                eLibrary
-              </Link>
-
+              <Brand/>
               {/* Desktop links */}
               <div className="hidden md:flex space-x-6">
                 {navLinks.map((link) => (
@@ -76,7 +71,7 @@ export const Navbar: React.FC = () => {
             </div>
 
             {/* Desktop center search */}
-            <form onSubmit={handleSearchSubmit} className="hidden flex-1 justify-center md:flex">
+            {pathname !== "/search" && <form onSubmit={handleSearchSubmit} className="hidden flex-1 justify-center xl:flex">
               <div
                 className={`flex w-64 items-center rounded-full bg-gray-100 px-4 py-1.5 transition-all ${
                   isFocused ? "ring-2 ring-blue-200" : ""
@@ -93,7 +88,7 @@ export const Navbar: React.FC = () => {
                   className="w-full border-0 bg-transparent text-sm text-gray-700 outline-none placeholder:text-gray-400"
                 />
               </div>
-            </form>
+            </form>}
 
             {/* Desktop right side */}
             <div className="hidden md:flex items-center space-x-3">
