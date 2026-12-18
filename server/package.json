@@ -1,12 +1,12 @@
 {
   "name": "elibrary-server",
   "version": "1.0.0",
-  "description": "eLibrary API and document processing",
+  "description": "eLibrary API for PDF processing, reading progress and chapter-based quizzes",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "dev:worker": "ts-node-dev --respawn --transpile-only src/worker.ts",
-    "test": "npm run build && node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand && node --test tests/phase1.cjs",
+    "test": "npm run build && node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand && node --test tests/readerAndStudy.test.cjs",
     "build": "tsc",
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",

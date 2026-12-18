@@ -1,5 +1,6 @@
 {
-  "name": "client",
+  "name": "elibrary-client",
+  "description": "Next.js PDF reader, study dashboard and interactive quiz demo for eLibrary.",
   "version": "0.1.0",
   "private": true,
   "scripts": {
