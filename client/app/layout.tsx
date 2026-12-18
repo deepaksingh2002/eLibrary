@@ -5,24 +5,17 @@ import { ToastContainer } from "../components/ui/Toast";
 
 export const metadata: Metadata = {
   title: {
-    default: "eLibrary — Advanced Digital Library",
+    default: "eLibrary | PDF Reader and Chapter Quizzes",
     template: "%s | eLibrary",
   },
   description:
-    "AI-powered digital library for reading and revision. Track reading progress, get personalized recommendations, and join a community of readers.",
-  keywords: [
-    "digital library",
-    "academic books",
-    "AI recommendations",
-    "reading tracker",
-    "ebooks",
-    "free books",
-  ],
+    "Read PDFs, save your place and practice with AI-generated chapter quizzes. Check answers against passages from the original PDF.",
+  keywords: ["PDF reader", "chapter quizzes", "study tools", "OCR", "digital library"],
   authors: [{ name: "eLibrary" }],
   openGraph: {
     type: "website",
-    title: "eLibrary — Advanced Digital Library",
-    description: "AI-powered digital library for reading and revision.",
+    title: "eLibrary | PDF Reader and Chapter Quizzes",
+    description: "Read a chapter, try a quiz and jump back to the source page.",
     siteName: "eLibrary",
   },
   robots: {
