@@ -1,3 +1,4 @@
+import { bookFilter, cacheScope } from "../services/studyScope"
 import { Router } from "express"
 import { Types } from "mongoose"
 import { protect } from "../middleware/auth.middleware"
@@ -12,6 +13,7 @@ import {
   generateKeyPoints,
   getBookChapterIndex,
 } from "../services/aiStudyService"
+
 import { CACHE_VERSION } from "../services/aiQueue"
 
 const router = Router()
@@ -24,10 +26,14 @@ const getParamValue = (
 async function getCached(
   bookId: string,
   type: "summary" | "mcq" | "keypoints",
+  scope: string,
 ) {
   const cached = await AIStudyCache.findOne({
     bookId: new Types.ObjectId(bookId),
     type,
+    scope,
+    cacheVersion: CACHE_VERSION,
+    $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: new Date() } }],
   }).lean()
 
   if (!cached) {
@@ -59,17 +65,20 @@ async function getCached(
 async function saveCache(
   bookId: string,
   type: "summary" | "mcq" | "keypoints",
+  scope: string,
   data: any,
 ) {
   const filter = { bookId: new Types.ObjectId(bookId), type }
+  const ttl = Number(process.env.AI_CACHE_TTL_HOURS)
+  const expires = Number.isFinite(ttl) && ttl > 0
   const update = {
+    ...(!expires ? { $unset: { expiresAt: 1 } } : {}),
     $set: {
+      scope,
       data,
       createdAt: new Date(),
       cacheVersion: CACHE_VERSION,
-      ...(process.env.AI_CACHE_TTL_HOURS
-        ? { expiresAt: new Date(Date.now() + Number(process.env.AI_CACHE_TTL_HOURS) * 60 * 60 * 1000) }
-        : {}),
+      ...(expires ? { expiresAt: new Date(Date.now() + ttl * 3600000) } : {}),
     },
   }
 
@@ -154,12 +163,9 @@ function respondWithMcq(
   })
 }
 
-async function getBook(bookId: string) {
-  const book = await Book.findOne({
-    _id: bookId,
-    isDeleted: false,
-  })
-    .select("title author genre description tags pdfUrl extractionStatus extractionError extractedAt")
+async function getBook(bookId: string, role?: string) {
+  const book = await Book.findOne(bookFilter(bookId, role))
+    .select("title author genre description tags pdfUrl updatedAt extractionStatus extractionError extractedAt")
     .lean()
 
   if (!book) {
@@ -177,7 +183,7 @@ router.get(
       throw new ApiError(400, "Invalid book ID")
     }
 
-    const book = await Book.findById(bookId)
+    const book = await Book.findOne(bookFilter(bookId, req.user?.role))
       .select("title pdfUrl extractionStatus extractionError extractedAt pdfTextExtracted")
       .lean()
 
@@ -198,7 +204,7 @@ router.get(
       extractionStatus === "ready" &&
       ((book as any).pdfTextExtracted === true || !!(book as any).extractedAt)
     ) {
-      await Book.findByIdAndUpdate(bookId, {
+      await Book.updateOne(bookFilter(bookId, req.user?.role), {
         extractionStatus: "ready",
         extractionError: "",
         pdfTextExtracted: true,
@@ -226,7 +232,9 @@ router.get(
       throw new ApiError(400, "Invalid book ID")
     }
 
-    const cached = forceFresh ? null : await getCached(bookId, "summary")
+    const book = await getBook(bookId, req.user?.role)
+    const scope = cacheScope(book)
+    const cached = forceFresh ? null : await getCached(bookId, "summary", scope)
     if (cached) {
       return res.json({
         summary: cached.data,
@@ -235,12 +243,11 @@ router.get(
       })
     }
 
-    const book = await getBook(bookId)
     console.log("[AIStudy] Generating summary:", book.title)
 
     const summary = await generateBookSummary(book as any)
     if (summary.basedOnPDF) {
-      await saveCache(bookId, "summary", summary)
+      await saveCache(bookId, "summary", scope, summary)
     }
 
     return respondWithSummary(res, summary, false)
@@ -255,7 +262,7 @@ router.get(
       throw new ApiError(400, "Invalid book ID")
     }
 
-    const book = await getBook(bookId)
+    const book = await getBook(bookId, req.user?.role)
     console.log("[AIStudy] Generating chapter index:", book.title)
 
     const chapterIndex = await getBookChapterIndex(book as any)
@@ -282,8 +289,8 @@ router.get(
       const rawCount = getParamValue(req.query.count as string | string[] | undefined)
       let count = 10
       if (rawCount !== undefined) {
-        const parsed = Number.parseInt(rawCount, 10)
-        if (Number.isNaN(parsed)) {
+        const parsed = Number(rawCount)
+        if (!Number.isInteger(parsed)) {
           throw new ApiError(400, "count must be a number between 5 and 20")
         }
         if (parsed < 5 || parsed > 20) {
@@ -291,14 +298,19 @@ router.get(
         }
         count = parsed
       }
-      const chapterFocus = getParamValue(req.query.chapter as string | string[] | undefined)
+    const chapterFocus = req.query.chapter
+    if (chapterFocus !== undefined && (typeof chapterFocus !== "string" || !/^(all|[1-9]\d{0,5})$/.test(chapterFocus))) {
+      throw new ApiError(400, "Choose a chapter number or all chapters")
+    }
     const freshVal = getParamValue(req.query.fresh as string | string[] | undefined)
     const forceFresh = freshVal === "true" || (freshVal !== undefined && Number(freshVal) > 0)
     if (!bookId || !Types.ObjectId.isValid(bookId)) {
       throw new ApiError(400, "Invalid book ID")
     }
 
-    const cached = !forceFresh && !chapterFocus ? await getCached(bookId, "mcq") : null
+    const book = await getBook(bookId, req.user?.role)
+    const scope = cacheScope(book, count, chapterFocus)
+    const cached = forceFresh ? null : await getCached(bookId, "mcq", scope)
     if (cached) {
       const questions = Array.isArray(cached.data) ? cached.data : (cached.data?.questions || [])
       return res.json({
@@ -310,14 +322,13 @@ router.get(
       })
     }
 
-    const book = await getBook(bookId)
     console.log("[AIStudy] Generating MCQ:", book.title)
       console.log("[AIStudy] MCQ params -> count:", count, "chapter:", chapterFocus)
 
     const mcqResult = await generateMCQQuestions(book as any, count, chapterFocus)
     const questions = mcqResult.questions
-    if (questions.length > 0 && !chapterFocus && !mcqResult.fallbackUsed) {
-      await saveCache(bookId, "mcq", questions)
+    if (questions.length > 0 && !mcqResult.fallbackUsed) {
+      await saveCache(bookId, "mcq", scope, questions)
     }
 
     return respondWithMcq(
@@ -340,7 +351,9 @@ router.get(
       throw new ApiError(400, "Invalid book ID")
     }
 
-    const cached = forceFresh ? null : await getCached(bookId, "keypoints")
+    const book = await getBook(bookId, req.user?.role)
+    const scope = cacheScope(book)
+    const cached = forceFresh ? null : await getCached(bookId, "keypoints", scope)
     if (cached) {
       return res.json({
         keyPoints: cached.data,
@@ -349,12 +362,11 @@ router.get(
       })
     }
 
-    const book = await getBook(bookId)
     console.log("[AIStudy] Generating key points:", book.title)
 
     const keyPoints = await generateKeyPoints(book as any)
     if (keyPoints.basedOnPDF) {
-      await saveCache(bookId, "keypoints", keyPoints)
+      await saveCache(bookId, "keypoints", scope, keyPoints)
     }
 
     return respondWithKeyPoints(res, keyPoints, false)

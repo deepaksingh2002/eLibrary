@@ -54,7 +54,7 @@ export const errorHandler = (
   } else if (err instanceof JsonWebTokenError) {
     statusCode = 401;
     message = "Invalid token";
-  } else if (err instanceof Error) {
+  } else if (err instanceof Error && process.env.NODE_ENV === "development") {
     message = err.message;
   }
 

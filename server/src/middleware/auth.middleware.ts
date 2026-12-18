@@ -1,8 +1,9 @@
+import { currentAccount } from "./currentAccount"
 import { NextFunction, Request, Response } from "express";
-import jwt, { JsonWebTokenError, TokenExpiredError } from "jsonwebtoken";
+import { JsonWebTokenError, TokenExpiredError } from "jsonwebtoken";
 import { ApiError } from "../utils/ApiError";
 
-export const protect = (req: Request, res: Response, next: NextFunction) => {
+export const protect = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -15,14 +16,9 @@ export const protect = (req: Request, res: Response, next: NextFunction) => {
   }
 
   try {
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_ACCESS_SECRET as string,
-    ) as {
-      id: string;
-      role: "admin" | "user" | "guest";
-    };
-    req.user = { id: decoded.id, role: decoded.role };
+    const account = await currentAccount(token)
+    if (!account) return next(new ApiError(401, "Account unavailable"))
+    req.user = account
     next();
   } catch (error) {
     if (error instanceof TokenExpiredError) {
@@ -31,6 +27,6 @@ export const protect = (req: Request, res: Response, next: NextFunction) => {
     if (error instanceof JsonWebTokenError) {
       return next(new ApiError(401, "Invalid token"));
     }
-    return next(new ApiError(401, "Invalid token"));
+    return next(error);
   }
 };

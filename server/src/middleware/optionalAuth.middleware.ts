@@ -1,16 +1,10 @@
+import { currentAccount } from "./currentAccount"
 import { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
-
-type AccessTokenPayload = {
-  id: string;
-  role: "admin" | "user" | "guest";
-};
-
-export const optionalAuth = (
+export const optionalAuth = async (
   req: Request,
   res: Response,
   next: NextFunction,
-): void => {
+): Promise<void> => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -25,11 +19,8 @@ export const optionalAuth = (
   }
 
   try {
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_ACCESS_SECRET!,
-    ) as AccessTokenPayload;
-    req.user = { id: decoded.id, role: decoded.role };
+    const account = await currentAccount(token)
+    if (account) req.user = account
   } catch {
     // Public routes should remain accessible even with a bad token.
   }

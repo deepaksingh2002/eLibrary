@@ -1,3 +1,5 @@
+import Book from "../models/Book";
+import { cacheScope } from "./studyScope";
 import { Queue, Worker, Job } from "bullmq";
 import { redisConfigFromEnv } from "../config/redisConfig";
 import { generateBookSummary, generateMCQQuestions, generateKeyPoints } from "./aiStudyService";
@@ -14,10 +16,11 @@ async function persistAIResult(
   bookId: string,
   type: AIJobType,
   data: unknown,
+  scope: string,
 ) {
   const update: { $set: Record<string, unknown>; $unset?: Record<string, number> } = {
     $set: {
-      data,
+      data, scope, cacheVersion: CACHE_VERSION,
       createdAt: new Date(),
       ...(process.env.AI_CACHE_TTL_HOURS
         ? { expiresAt: new Date(Date.now() + Number(process.env.AI_CACHE_TTL_HOURS) * 60 * 60 * 1000) }
@@ -33,21 +36,25 @@ async function persistAIResult(
 }
 
 async function runAIJob(bookId: string, type: AIJobType, opts: any = {}) {
+  const record = await Book.findOne({ _id: bookId, isDeleted: false }).select("title author genre description pdfUrl updatedAt extractedAt").lean();
+  if (!record) throw new Error("Book unavailable");
+  const book = { ...record, _id: bookId };
+  const scope = type === "mcq" ? cacheScope(book, opts.count || 10, opts.chapter) : cacheScope(book);
   if (type === "summary") {
-    const summary = await generateBookSummary({ _id: bookId } as any);
-    await persistAIResult(bookId, type, summary);
+    const summary = await generateBookSummary(book);
+    await persistAIResult(bookId, type, summary, scope);
     return summary;
   }
 
   if (type === "mcq") {
-    const mcqResult = await generateMCQQuestions({ _id: bookId } as any, opts?.count || 10);
-    await persistAIResult(bookId, type, mcqResult.questions);
+    const mcqResult = await generateMCQQuestions(book, opts?.count || 10, opts.chapter);
+    await persistAIResult(bookId, type, mcqResult.questions, scope);
     return mcqResult;
   }
 
   if (type === "keypoints") {
-    const keyPoints = await generateKeyPoints({ _id: bookId } as any);
-    await persistAIResult(bookId, type, keyPoints);
+    const keyPoints = await generateKeyPoints(book);
+    await persistAIResult(bookId, type, keyPoints, scope);
     return keyPoints;
   }
 
@@ -65,7 +72,7 @@ export async function enqueueAIJob(bookId: string, type: string, opts: any = {})
 
   const name = type;
   const job = await aiQueue.add(name, { bookId, opts }, {
-    jobId: `${bookId}:${type}:${CACHE_VERSION}`,
+    jobId: `${bookId}-${type}-${CACHE_VERSION}-${cacheScope({}, opts.count, opts.chapter)}`,
     attempts: 3,
     backoff: { type: "exponential", delay: 1000 },
     removeOnComplete: { age: 24 * 60 * 60, count: 1000 },

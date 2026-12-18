@@ -161,6 +161,8 @@ function sanitizeBookResponse<T extends Record<string, unknown>>(book: T): T {
   return safeBook;
 }
 
+const publicFields = "_id title author description genre language tags coverUrl status downloads avgRating totalReviews isbn publishedYear publisher pageCount uploadedBy createdAt updatedAt extractionStatus"
+
 export async function listBooks(query: BookListQuery, user?: AuthUser) {
   const { page, limit, skip } = getPagination(query);
   const filter: Record<string, unknown> = { isDeleted: false };
@@ -181,10 +183,11 @@ export async function listBooks(query: BookListQuery, user?: AuthUser) {
 
   const [books, total] = await Promise.all([
     Book.find(filter)
+      .select(user?.role === "admin" ? "" : publicFields)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate("uploadedBy", "name email")
+      .populate("uploadedBy", user?.role === "admin" ? "name email" : "name")
       .lean(),
     Book.countDocuments(filter),
   ]);
@@ -248,6 +251,7 @@ export async function searchBooks(query: BookSearchQuery) {
 
     [books, total] = await Promise.all([
       Book.find(textFilter, { score: { $meta: "textScore" } })
+        .select(publicFields)
         .sort(sortOption)
         .skip(skip)
         .limit(limit)
@@ -263,6 +267,7 @@ export async function searchBooks(query: BookSearchQuery) {
 
     [books, total] = await Promise.all([
       Book.find(filter)
+        .select(publicFields)
         .sort(sortOption)
         .skip(skip)
         .limit(limit)
@@ -314,7 +319,8 @@ export async function getBookById(id: string, user?: AuthUser) {
     );
   }
 
-  const book = await query.populate("uploadedBy", "name email").lean();
+  if (user?.role !== "admin") query = query.select(publicFields)
+  const book = await query.populate("uploadedBy", user?.role === "admin" ? "name email" : "name").lean();
 
   if (!book) {
     throw new ApiError(404, "Book not found");

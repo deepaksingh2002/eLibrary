@@ -241,7 +241,7 @@ router.get(
   protect,
   asyncHandler(async (req, res, next) => {
     const user = await User.findById(req.user!.id).select(
-      "-passwordHash -refreshTokens -isDeleted",
+      "name email avatar role preferences streak monthlyGoal createdAt totalMinutesRead totalBooksRead",
     );
     if (!user) {
       throw new ApiError(404, "User not found");

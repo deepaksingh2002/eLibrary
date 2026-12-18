@@ -1,12 +1,12 @@
 {
   "name": "elibrary-server",
   "version": "1.0.0",
-  "description": "Day 1 backend for eLibrary application",
+  "description": "eLibrary API and document processing",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "dev:worker": "ts-node-dev --respawn --transpile-only src/worker.ts",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test": "npm run build && node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand && node --test tests/phase1.cjs",
     "build": "tsc",
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",

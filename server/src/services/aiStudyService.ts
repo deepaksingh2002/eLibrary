@@ -1,3 +1,5 @@
+import { chapterSource } from "./studyScope"
+import { ApiError } from "../utils/ApiError"
 import Book from "../models/Book"
 import {
   generateSummary as generateSummaryFromContext,
@@ -208,20 +210,7 @@ export async function getBookChapterIndex(book: BookForAI): Promise<{ chapters: 
       return { chapters: [], basedOnPDF: false }
     }
 
-    if (Array.isArray(pdf.chapters) && pdf.chapters.length > 1) {
-      return {
-        chapters: pdf.chapters.map((chapter, index) => ({
-          number: index + 1,
-          title: chapter.chapter,
-          startPage: chapter.startPage,
-          endPage: chapter.endPage,
-        })),
-        basedOnPDF: true,
-      }
-    }
-
-    const chapters = await extractChapterIndexFromPagesAsync(pdf.pages, pdf.totalPages, pdf.title)
-
+    const chapters = await quizRanges(pdf)
     return {
       chapters,
       basedOnPDF: chapters.length > 0,
@@ -262,73 +251,34 @@ export async function generateBookSummary(book: BookForAI): Promise<BookSummary>
   }
 }
 
+async function quizRanges(pdf: NonNullable<Awaited<ReturnType<typeof getPdfPages>>>) {
+  if (pdf.chapters.length > 1) return pdf.chapters.map((c, i) => ({
+    number: i + 1, title: c.chapter, startPage: c.startPage, endPage: c.endPage,
+  }))
+  return extractChapterIndexFromPages(pdf.pages, pdf.totalPages)
+}
+
 export async function generateMCQQuestions(
-  book: BookForAI,
-  count = 10,
-  chapterFocus?: string,
+  book: BookForAI, count = 10, chapterFocus?: string,
 ): Promise<MCQStudyResult> {
-  try {
-    const resolved = await resolveBook(book)
-    const pdfPages = await getPdfPages(book)
-    if (pdfPages) {
-      const chapters = Array.isArray(pdfPages.chapters) && pdfPages.chapters.length > 0
-        ? pdfPages.chapters.map((chapter, index) => ({
-            number: index + 1,
-            title: chapter.chapter,
-            startPage: chapter.startPage,
-            endPage: chapter.endPage,
-          }))
-        : await extractChapterIndexFromPagesAsync(pdfPages.pages, pdfPages.totalPages, pdfPages.title)
-      
-      const selectedChapter = chapterFocus && chapterFocus !== "all"
-        ? (resolveChapterRange(chapters, chapterFocus) || chapters[0] || null)
-        : null
-
-      const contentPages = chapters.length > 0
-        ? pdfPages.pages.filter((page) => {
-            const pageNum = page.pageNumber
-            return chapters.some((ch) => pageNum >= ch.startPage && pageNum <= ch.endPage)
-          })
-        : pdfPages.pages
-
-      const chapterText = selectedChapter
-        ? slicePagesForChapter(pdfPages.pages, selectedChapter)
-        : (contentPages.length > 0 ? contentPages : pdfPages.pages).map((page) => page.text).join("\n\n")
-
-      const chapterLabel = selectedChapter
-        ? `Chapter ${selectedChapter.number}: ${selectedChapter.title}`
-        : chapterFocus || "All chapters"
-
-      const retrieverFocus = chapterFocus || chapterLabel
-      const vectorContext = await getOptionalStudyContext(resolved, "mcq", Math.max(10, count), retrieverFocus)
-      const combinedContext = [chapterText, vectorContext?.success ? vectorContext.text : ""]
-        .filter((value) => value.trim().length > 0)
-        .join("\n\n")
-
-      return generateMCQFromContext(
-        combinedContext || chapterText || pdfPages.pages.map((page) => page.text).join("\n\n"),
-        pdfPages.title,
-        count,
-        chapterLabel,
-      )
-    }
-
-    const context = await buildStudyContext(resolved, "mcq", Math.max(10, count), chapterFocus)
-    if (!context.success || !context.text) {
-      console.error("[AIStudy] MCQ vector context failed:", context.error)
-      throw new AIStudyGenerationError(context.error || "MCQ context is unavailable")
-    }
-
-    return generateMCQFromContext(
-      context.text,
-      book.title || "Unknown Title",
-      count,
-      chapterFocus,
-    )
-  } catch (error: any) {
-    console.error("[AIStudy] MCQ generation failed:", error?.message || error)
-    throw new AIStudyGenerationError(error instanceof Error ? error.message : String(error))
-  }
+  const pdf = await getPdfPages(book)
+  if (!pdf) throw new ApiError(503, "PDF unavailable. Check processing status and retry.")
+  const source = chapterFocus && chapterFocus !== "all"
+    ? chapterSource(pdf.pages, await quizRanges(pdf), chapterFocus)
+    : { text: pdf.pages.map(page => page.text).join("\n\n"), title: "All chapters", range: undefined }
+  const result = await generateMCQFromContext(source.text, pdf.title, count, source.title)
+  if (result.fallbackUsed || !result.questions.length)
+    throw new ApiError(503, "Quiz unavailable. Check AI quota and readable source text, then retry.")
+  const scopedPages = pdf.pages.filter(p => !source.range ||
+    (p.pageNumber >= source.range.startPage && p.pageNumber <= source.range.endPage))
+  const questions = result.questions.flatMap(question => {
+    const quote = question.sourceQuote
+    if (!quote) return []
+    const page = scopedPages.find(p => p.text.replace(/\s+/g, " ").includes(quote))
+    return page ? [{ ...question, sourcePage: page.pageNumber }] : []
+  })
+  if (!questions.length) throw new ApiError(422, "No question could be traced to a source page.")
+  return { questions, fallbackUsed: false }
 }
 
 export async function generateKeyPoints(book: BookForAI, chapterFocus?: string): Promise<KeyPoints> {

@@ -1,142 +1,58 @@
-# eLabrary
+# eLibrary · Phase 1
 
-A full-stack digital library platform for discovering books, tracking reading progress, writing reviews, and using AI-assisted study tools.
+A digital library with a Next.js reader and an Express API. Students can resume a PDF, save bookmarks and practice with questions based on the selected chapter. The quiz review displays a passage and its physical PDF page when the source checks pass.
 
-## Overview
+This version is for local evaluation with sample material. See [verification and limits](PHASE1.md) before using it for a client.
 
-This repository contains two apps:
+## Windows quick start
 
-- `client/` - Next.js frontend
-- `server/` - Express + MongoDB backend
+Install Node.js 24 and Docker Desktop with Linux containers enabled. Extract the ZIP to a new folder. Open PowerShell in the folder containing this README.
 
-Main features include:
-
-- Book browsing, search, and detail pages
-- Authentication and protected routes
-- Reading progress tracking and streaks
-- Reviews, ratings, bookmarks, and recommendations
-- Admin tools for book management and imports
-- AI study assistance and smart import workflows
-
-## Project Structure
-
-- `client/` - Next.js app router UI, components, hooks, and client state
-- `server/` - API, database models, routes, services, jobs, and scripts
-- `render.yaml` - Render deployment config for the backend
-
-## Requirements
-
-- Node.js 18 or newer
-- npm 9 or newer
-- MongoDB connection string
-- Cloudinary credentials for media uploads
-- Gemini API key for AI features
-- Redis is optional; when unavailable, AI jobs run inline instead of through a background worker
-
-## Setup
-
-### 1. Install dependencies
-
-```bash
-cd client
-npm install
-
-cd ../server
-npm install
+```powershell
+Copy-Item server/.env.example server/.env
+Copy-Item client/.env.example client/.env.local
+node -e "for(let i=0;i<3;i++) console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
-### 2. Configure environment variables
+Put the three different generated values into JWT_ACCESS_SECRET, JWT_REFRESH_SECRET and CRON_SECRET in server/.env. Fill in the three Cloudinary settings for uploads. For AI, set GEMINI_API_KEY, GEMINI_MODEL and GEMINI_EMBEDDING_MODEL to values available to your provider account. Leave SMTP values empty unless setting up email. Never commit real environment files.
 
-Create local env files from the examples provided:
-
-- `client/.env.local`
-- `server/.env`
-
-Client example:
-
-```bash
-NEXT_PUBLIC_API_URL=http://localhost:5000
+```powershell
+docker compose up --build -d
+docker compose logs api
+Invoke-RestMethod http://localhost:5000/ready
+Set-Location client
+npm ci
+npm run dev
 ```
 
-Server example:
+Open [the frontend](http://localhost:3000) after the API reports ready. Compose runs a separate local MongoDB with a persistent volume and overrides MONGO_URI. It also provides the PDF and OCR tools inside the API container. To stop the backend run `docker compose down` from the project root. The named volume remains.
 
-```bash
-PORT=5000
-NODE_ENV=development
-MONGO_URI=your_mongodb_connection_string
-JWT_ACCESS_SECRET=your_access_secret
-JWT_REFRESH_SECRET=your_refresh_secret
-FRONTEND_URL=http://localhost:3000
-CORS_ORIGINS=http://localhost:3000
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-2.0-flash
-GEMINI_EMBEDDING_MODEL=gemini-embedding-001
-CLOUDINARY_CLOUD_NAME=your_cloudinary_name
-CLOUDINARY_API_KEY=your_cloudinary_key
-CLOUDINARY_API_SECRET=your_cloudinary_secret
-REDIS_URL=redis://127.0.0.1:6379
-PDF_OCR_DPI=220
-PDF_OCR_LANG=eng
-PDF_TEXT_MIN_WORDS=120
-PDF_TEXT_MIN_PAGE_WORDS=18
-```
+### Optional local admin
 
-If you do not want to run Redis locally, you can omit `REDIS_URL`. The server will still start and AI study jobs will execute inline.
+For the new local demo database only, temporarily set ADMIN_EMAIL and ADMIN_PASSWORD in server/.env to a new dedicated test account. The provided admin script promotes and resets any matching account. In a second terminal at project root run `docker compose run --rm api node dist/scripts/createAdmin.js`. Remove those temporary settings afterwards. Sign in and upload your own test PDF. A two-page extraction sample is in server/tests/mixed.pdf. Use longer notes for quizzes.
 
-### 3. Run the apps
+## Native setup and tests
 
-Start the backend first:
+Use Node.js 24. MuPDF, Sharp and Tesseract.js are installed with the server. Tesseract.js needs access to English language data on first use. For offline tests copy eng.traineddata into server/.cache/tessdata before running npm test. Run the following from the root in the same environment.
 
-```bash
+```sh
 cd server
-npm run dev
+npm ci
+npm test
 ```
 
-Start the frontend in a separate terminal:
+The tests use Jest and Node's test runner, live local PDF processing and controlled substitutes for external services. They do not require database or API credentials. Keep client and server together because the tests import the reader position helper. For native development, configure server/.env and a running MongoDB first, then run `npm run dev` in server. Use a separate terminal for the frontend.
 
-```bash
+```sh
 cd client
-npm run dev
+npm ci
+npm run build
+npm start
 ```
 
-By default, the client runs on `http://localhost:3000` and the server runs on `http://localhost:5000`.
+Set NEXT_PUBLIC_API_URL to the API origin without /api before building. The API exposes /health for process health and /ready for database connectivity. Do not run the native and Compose backends simultaneously on port 5000.
 
-## Available Scripts
 
-### Client
+## Background processing
 
-- `npm run dev` - start the Next.js dev server
-- `npm run build` - build the frontend
-- `npm run start` - start the production frontend
-- `npm run lint` - run Next.js linting
-
-### Server
-
-- `npm run dev` - start the API in development mode
-- `npm run build` - compile TypeScript
-- `npm run start` - run the compiled server
-- `npm run lint` - type-check without emitting files
-
-## Deployment
-
-The backend is configured for Render using `render.yaml`. Update the production environment variables in your hosting platform before deployment.
-
-## Documentation
-
-The repository now keeps the core project README only. Refer to the source code, environment examples, and deployment config in the `client/` and `server/` folders for setup details.
-
-## AI Study - Flashcards API
-
-Server endpoint: `GET /api/ai-study/:bookId/flashcards?count=8`
-
-- Auth: Protected (must include `Authorization: Bearer <token>`)
-- Returns JSON: `{ flashcards: [{ question, answer }], total, cached }`
-- Cached: responses cached for 24 hours in `AIStudyCache`.
-
-Client: the `AIStudyPanel` exposes a new "Flashcards" tab which calls the API when opened. The client hook is `useAIStudy(bookId)` and returns `flashcards` under the `flashcards` key.
-
-Example curl (replace host, token, and book id):
-
-```bash
-curl -H "Authorization: Bearer <TOKEN>" "http://localhost:5000/api/ai-study/<BOOK_ID>/flashcards?count=8"
-```
+Local development can use inline execution without Redis. For production queue jobs configure REDIS_URL and run `npm run start:worker` in server after building. The study endpoints still generate results directly. See [the engineering log](docs/FIXLOG.md) for the earlier worker, search and flashcard changes.

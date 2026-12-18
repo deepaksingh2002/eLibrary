@@ -84,3 +84,6 @@ pdfjs-dist/
 secrets.env
 
 # End of .gitignore
+
+!.env.example
+.cache/
