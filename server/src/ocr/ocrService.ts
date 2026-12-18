@@ -83,7 +83,7 @@ async function preprocessImage(
 ): Promise<Buffer> {
   let image = sharp(buffer).greyscale().normalize().flatten({ background: "white" })
   if (binarize) {
-    image = image.threshold(Number(process.env.PDF_OCR_THRESHOLD || 0))
+    image = image.threshold(Number(process.env.PDF_OCR_THRESHOLD || 160))
   }
   return image.png().toBuffer()
 }
@@ -136,7 +136,7 @@ export async function ocrPdfPages(
 ): Promise<OcrPageResults> {
   const dpi = options.dpi ?? Number(process.env.PDF_OCR_DPI || 250)
   const language = options.language || process.env.PDF_OCR_LANG || "eng"
-  const binarize = options.binarize ?? process.env.PDF_OCR_BINARIZE !== "false"
+  const binarize = options.binarize ?? process.env.PDF_OCR_BINARIZE === "true"
   const concurrency = Math.max(1, options.concurrency ?? Number(process.env.PDF_OCR_CONCURRENCY || 2))
   const timeoutMs = Math.max(1000, options.timeoutMs ?? Number(process.env.PDF_OCR_TIMEOUT_MS || 120000))
   const maxPages = Math.max(1, Number(process.env.PDF_OCR_MAX_PAGES || 100))

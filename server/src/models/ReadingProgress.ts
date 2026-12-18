@@ -3,6 +3,7 @@ import mongoose, { Document, Schema } from "mongoose";
 export interface IReadingProgress extends Document {
   userId: mongoose.Types.ObjectId;
   bookId: mongoose.Types.ObjectId;
+  lastPage?: number;
   progress: number;
   status: "not-started" | "in-progress" | "completed";
   sessions: { startTime: Date; endTime: Date; minutesRead: number }[];
@@ -21,6 +22,7 @@ const readingProgressSchema = new Schema<IReadingProgress>(
   {
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     bookId: { type: Schema.Types.ObjectId, ref: "Book", required: true },
+    lastPage: { type: Number, min: 1 },
     progress: { type: Number, default: 0, min: 0, max: 100 },
     status: {
       type: String,

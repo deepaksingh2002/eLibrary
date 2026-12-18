@@ -1,3 +1,4 @@
+import { bookFilter } from "../services/studyScope";
 import { Router } from "express";
 import { Types } from "mongoose";
 import { protect } from "../middleware/auth.middleware";
@@ -23,18 +24,24 @@ router.patch(
   asyncHandler(async (req, res) => {
     const bookId = getParamValue(req.params.bookId);
     const userId = req.user!.id;
-    const { progress, sessionMinutes } = req.body;
+    const { progress, sessionMinutes, lastPage } = req.body;
 
     if (!bookId || !Types.ObjectId.isValid(bookId)) {
       throw new ApiError(400, "Invalid book ID");
     }
 
+    if (lastPage !== undefined && (!Number.isSafeInteger(lastPage) || lastPage < 1)) {
+      throw new ApiError(400, "Invalid page number");
+    }
+    if (sessionMinutes !== undefined && (!Number.isFinite(sessionMinutes) || sessionMinutes < 0 || sessionMinutes > 1440)) {
+      throw new ApiError(400, "Invalid reading duration");
+    }
     const progressNum = Number(progress);
     if (Number.isNaN(progressNum) || progressNum < 0 || progressNum > 100) {
       throw new ApiError(400, "Progress must be a number between 0 and 100");
     }
 
-    const book = await Book.findOne({ _id: bookId, isDeleted: false });
+    const book = await Book.findOne(bookFilter(bookId, req.user?.role));
     if (!book) throw new ApiError(404, "Book not found");
 
     const newStatus =
@@ -49,12 +56,14 @@ router.patch(
 
     const updateObj: any = {
       $set: {
+        ...(lastPage !== undefined ? { lastPage } : {}),
         progress: progressNum,
         status: newStatus,
         lastRead: new Date(),
       },
     };
 
+    if (lastPage === undefined && existing?.progress !== progressNum) updateObj.$unset = { lastPage: 1 };
     const sessionMins = Number(sessionMinutes) || 0;
     if (sessionMins > 0) {
       updateObj.$push = {

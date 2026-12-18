@@ -148,6 +148,11 @@ export default function MCQQuiz({ questions, isLoading, basedOnPDF, selectedChap
                 {submitted && (
                   <div className={`mt-3 p-3 rounded-xl border text-xs leading-relaxed ${isCorrect ? "bg-green-50 border-green-200 text-green-800" : "bg-gray-50 border-gray-200 text-gray-700"}`}>
                     <span className="font-semibold">💡 Explanation: </span>{q.explanation}
+                    {q.sourcePage && q.sourceQuote && (
+                      <blockquote className="mt-2 border-l-2 pl-3">
+                        <strong>PDF page {q.sourcePage}</strong> · “{q.sourceQuote}”
+                      </blockquote>
+                    )}
                   </div>
                 )}
               </div>

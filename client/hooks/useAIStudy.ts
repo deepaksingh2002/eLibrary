@@ -10,6 +10,8 @@ export interface MCQQuestion {
   question: string
   options: { A: string; B: string; C: string; D: string }
   correct: "A" | "B" | "C" | "D"
+  sourcePage?: number
+  sourceQuote?: string
   explanation: string
   topic: string
 }
@@ -66,8 +68,9 @@ function getQueryErrorMessage(error: unknown): string | null {
   if (!error || typeof error !== "object") return null
 
   const data = "data" in error ? (error as { data?: unknown }).data : null
-  if (data && typeof data === "object" && "error" in data) {
-    const message = (data as { error?: unknown }).error
+  if (data && typeof data === "object" ) {
+    const { error: detail, message: reason } = data as { error?: unknown; message?: unknown }
+    const message = reason ?? detail
     return typeof message === "string" && message.trim().length > 0 ? message : null
   }
 
@@ -90,16 +93,8 @@ export function useAIStudy(bookId: string) {
   })
 
   const chapterIndexLoading = chapterIndexQuery.isLoading || chapterIndexQuery.isFetching
-  const hasChapterIndex = (chapterIndexQuery.data?.chapterIndex?.chapters?.length || 0) > 0
-  const shouldFetchMcq = isOpen && activeTab === "mcq" && !!bookId && isAuthenticated && (!chapterIndexLoading && (!hasChapterIndex || !!selectedChapter))
-
-  // Auto-select the first chapter when an index is available and none is selected
-  useEffect(() => {
-    if (hasChapterIndex && !selectedChapter) {
-      const first = chapterIndexQuery.data?.chapterIndex?.chapters?.[0]
-      if (first) setSelectedChapter(String(first.number))
-    }
-  }, [hasChapterIndex, chapterIndexQuery.data, selectedChapter])
+  const shouldFetchMcq = isOpen && activeTab === "mcq" && !!bookId && isAuthenticated && !chapterIndexLoading
+  useEffect(() => { setSelectedChapter("") }, [bookId])
 
   const mcqQuery = useGetAiStudyMcqQuery(
     {

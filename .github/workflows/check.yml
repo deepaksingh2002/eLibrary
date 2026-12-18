@@ -1,0 +1,19 @@
+name: Verify eLibrary
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr-eng
+      - run: mkdir -p server/.cache/tessdata && cp /usr/share/tesseract-ocr/*/tessdata/eng.traineddata server/.cache/tessdata/
+      - run: npm ci && npm test
+        working-directory: server
+      - run: npm ci && npm run build
+        working-directory: client

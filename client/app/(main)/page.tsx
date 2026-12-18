@@ -96,11 +96,7 @@ export default function HomePage() {
           </form>
 
           <div className="flex flex-wrap justify-center gap-6 text-sm text-blue-100/90 md:gap-8 md:text-base">
-            <div><span className="font-bold text-white">12,400+</span> Books</div>
-            <div className="hidden h-6 w-px bg-white/20 md:block"></div>
-            <div><span className="font-bold text-white">3,800</span> Users</div>
-            <div className="hidden h-6 w-px bg-white/20 md:block"></div>
-            <div><span className="font-bold text-white">98,500</span> Downloads</div>
+            <span>Read PDFs</span><span>Save bookmarks</span><span>Practice chapter quizzes</span>
           </div>
         </div>
       </section>

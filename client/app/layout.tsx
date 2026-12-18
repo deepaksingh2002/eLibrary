@@ -9,7 +9,7 @@ export const metadata: Metadata = {
     template: "%s | eLibrary",
   },
   description:
-    "AI-powered digital library with 12,400+ academic books. Track reading progress, get personalized recommendations, and join a community of readers.",
+    "AI-powered digital library for reading and revision. Track reading progress, get personalized recommendations, and join a community of readers.",
   keywords: [
     "digital library",
     "academic books",
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     title: "eLibrary — Advanced Digital Library",
-    description: "AI-powered digital library with 12,400+ academic books.",
+    description: "AI-powered digital library for reading and revision.",
     siteName: "eLibrary",
   },
   robots: {

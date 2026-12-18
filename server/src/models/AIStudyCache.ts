@@ -4,6 +4,7 @@ export interface IAIStudyCache extends Document {
   bookId: mongoose.Types.ObjectId
   type: "summary" | "mcq" | "keypoints"
   data: any
+  scope?: string
   cacheVersion?: string
   createdAt: Date
   expiresAt?: Date
@@ -21,6 +22,7 @@ const AIStudyCacheSchema = new Schema<IAIStudyCache>({
     required: true,
   },
   data: { type: Schema.Types.Mixed, required: true },
+  scope: String,
   cacheVersion: { type: String, default: "v1" },
   createdAt: { type: Date, default: Date.now },
   expiresAt: { type: Date },

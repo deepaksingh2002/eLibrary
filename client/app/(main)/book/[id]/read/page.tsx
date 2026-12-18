@@ -1,5 +1,6 @@
 "use client";
 
+import { resumePage, percentRead } from "../../../../../lib/readingPosition";
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist/types/src/display/api";
@@ -21,8 +22,12 @@ function isRenderingCancelled(error: unknown): boolean {
 
 export default function ReadPage() {
   const params = useParams();
-  const router = useRouter();
   const id = params.id as string;
+  return <Reader key={id} id={id} />
+}
+
+function Reader({ id }: { id: string }) {
+  const router = useRouter();
   const { isAuthenticated, hasHydrated } = useAuthStore();
   const [downloadBook] = useDownloadBookMutation();
   const [updateReadingProgress] = useUpdateReadingProgressMutation();
@@ -41,7 +46,9 @@ export default function ReadPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const savedProgressRef = useRef(0);
+  const restored = useRef(false);
+  const pending = useRef<(() => void) | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const returnUrl = `/book/${id}/read`;
 
   // Redirect if not authenticated
@@ -62,15 +69,9 @@ export default function ReadPage() {
   const book = bookData?.book;
 
   // Fetch saved progress (wait for hydration before enabling)
-  const { data: progressData } = useGetReadingProgressQuery(id, {
+  const { currentData: progressData, isError: progressError } = useGetReadingProgressQuery(id, {
     skip: !hasHydrated || !id || !isAuthenticated,
   });
-
-  useEffect(() => {
-    if (typeof progressData?.progress === "number") {
-      savedProgressRef.current = progressData.progress;
-    }
-  }, [progressData?.progress]);
 
   // Load PDF document
   useEffect(() => {
@@ -111,16 +112,6 @@ export default function ReadPage() {
           setPdfDoc(doc);
           setTotalPages(doc.numPages);
 
-          const savedProgress = savedProgressRef.current;
-          if (savedProgress > 0 && savedProgress < 100) {
-            const savedPage = Math.ceil((savedProgress / 100) * doc.numPages)
-            setCurrentPage(savedPage)
-            setPageInputValue(String(savedPage))
-          } else {
-            setCurrentPage(1)
-            setPageInputValue("1")
-          }
-
           return;
         }
 
@@ -129,18 +120,7 @@ export default function ReadPage() {
           streamResponse.status,
         );
 
-        let downloadUrl = "";
-
-        try {
-          const downloadRes = await downloadBook(id).unwrap();
-          downloadUrl = downloadRes?.downloadUrl || "";
-        } catch (downloadError) {
-          console.warn("[PDF] Download API failed, trying direct PDF URL:", downloadError);
-        }
-
-        if (!downloadUrl && book?.pdfUrl) {
-          downloadUrl = book.pdfUrl;
-        }
+        const { downloadUrl } = await downloadBook(id).unwrap();
 
         if (!downloadUrl) {
           throw new Error("Failed to get download URL");
@@ -157,16 +137,7 @@ export default function ReadPage() {
         setPdfDoc(doc);
         setTotalPages(doc.numPages);
 
-        // Restore saved progress
-        const savedProgress = savedProgressRef.current;
-        if (savedProgress > 0 && savedProgress < 100) {
-          const savedPage = Math.ceil((savedProgress / 100) * doc.numPages)
-          setCurrentPage(savedPage)
-          setPageInputValue(String(savedPage))
-        } else {
-          setCurrentPage(1)
-          setPageInputValue("1")
-        }
+
       } catch (err: unknown) {
         console.error("[PDF] Load error:", err);
         const message = getApiErrorMessage(err, "");
@@ -186,7 +157,7 @@ export default function ReadPage() {
     return () => {
       isActive = false;
     };
-  }, [id, hasHydrated, isAuthenticated, downloadBook, book?.pdfUrl]);
+  }, [id, hasHydrated, isAuthenticated, downloadBook]);
 
   // Render page
   const renderPage = useCallback(
@@ -228,28 +199,41 @@ export default function ReadPage() {
     renderPage(currentPage);
   }, [pdfDoc, currentPage, scale, renderPage]);
 
-  // Sync progress with debounce
+  // Restore once, before scheduling writes. Refetches must never move the reader.
+  const previousPage = useRef(1);
   useEffect(() => {
-    if (!totalPages || !hasHydrated || !isAuthenticated) return;
-
+    if (!totalPages || !progressData || !isAuthenticated) return;
+    if (!restored.current) {
+      const page = resumePage(totalPages, progressData.progress, progressData.lastPage);
+      previousPage.current = page;
+      restored.current = true;
+      setCurrentPage(page);
+      setPageInputValue(String(page));
+      return;
+    }
+    if (previousPage.current === currentPage) return;
+    previousPage.current = currentPage;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(async () => {
-      const newProgress = Math.round((currentPage / totalPages) * 100);
-      try {
-        await updateReadingProgress({
-          bookId: id,
-          body: {
-            progress: newProgress,
-            sessionMinutes: 0,
-          },
-        }).unwrap();
-      } catch {
-      }
-    }, 2000);
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
+    pending.current = () => {
+      pending.current = null;
+      updateReadingProgress({ bookId: id, body: {
+        progress: percentRead(currentPage, totalPages), lastPage: currentPage, sessionMinutes: 0,
+      }}).unwrap().then(() => setSaveFailed(false)).catch(() => setSaveFailed(true));
     };
-  }, [currentPage, totalPages, id, hasHydrated, isAuthenticated, updateReadingProgress]);
+    debounceRef.current = setTimeout(() => pending.current?.(), 600);
+  }, [currentPage, totalPages, id, progressData, isAuthenticated, updateReadingProgress]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      pending.current?.();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   // Keyboard navigation
   useEffect(() => {
@@ -291,7 +275,7 @@ export default function ReadPage() {
   const canGoPrevious = currentPage > 1;
   const canGoNext = totalPages > 0 && currentPage < totalPages;
 
-  const progressPercent = totalPages > 0 ? Math.round((currentPage / totalPages) * 100) : 0;
+  const progressPercent = totalPages > 0 ? percentRead(currentPage, totalPages) : 0;
 
   if (!hasHydrated) {
     return (
@@ -395,6 +379,9 @@ export default function ReadPage() {
             </button>
           </div>
 
+          {(saveFailed || progressError) && <span role="alert" className="text-sm text-red-600">
+            Progress unavailable. Check your connection.
+          </span>}
           {/* Progress badge */}
           {totalPages > 0 && (
             <span className="bg-blue-600 text-white text-xs rounded-full px-2 py-1 font-medium">

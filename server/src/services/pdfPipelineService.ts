@@ -1,13 +1,10 @@
-import fs from "fs"
-import os from "os"
-import path from "path"
 import axios from "axios"
 import {
   chapterForPage as resolveChapterForPage,
   detectChaptersFromPages as detectSemanticChaptersFromPages,
 } from "../rag/chapterDetection"
 import { buildChapterAwareChunks as buildSemanticChapterAwareChunks } from "../rag/chunkingService"
-import { getPdfPageCount, ocrPdfPages } from "../ocr/ocrService"
+import { ocrPdfPages } from "../ocr/ocrService"
 
 export interface PdfPageRecord {
   pageNumber: number
@@ -115,10 +112,18 @@ function cleanChunkText(text: string): string {
     .trim()
 }
 
-async function downloadPdfToTempFile(pdfUrl: string, bookName: string): Promise<{ tmpPath: string | null; buffer: Buffer | null }> {
-  const safeName = bookName.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 50)
-  const tmpPath = path.join(os.tmpdir(), `elibrary_${Date.now()}_${safeName}.pdf`)
+// Coalesce concurrent requests for the same file without retaining its contents afterwards.
+const running = new Map<string, Promise<PdfProcessingResult>>()
+export function processBookPdf(pdfUrl: string, bookName: string): Promise<PdfProcessingResult> {
+  const key = JSON.stringify([pdfUrl, bookName])
+  const active = running.get(key)
+  if (active) return active
+  const task = processOnce(pdfUrl, bookName).finally(() => running.delete(key))
+  running.set(key, task)
+  return task
+}
 
+async function downloadPdf(pdfUrl: string): Promise<Buffer | null> {
   try {
     const response = await axios.get(pdfUrl, {
       responseType: "arraybuffer",
@@ -130,81 +135,10 @@ async function downloadPdfToTempFile(pdfUrl: string, bookName: string): Promise<
     })
 
     const buffer = Buffer.from(response.data)
-    fs.writeFileSync(tmpPath, buffer)
-    return { tmpPath, buffer }
-  } catch (error) {
-    console.error("[PdfPipeline] PDF download failed:", error instanceof Error ? error.message : String(error))
-    return { tmpPath: null, buffer: null }
-  }
-}
-
-function cleanupTempFile(tmpPath: string): void {
-  try {
-    fs.unlinkSync(tmpPath)
+    return buffer
   } catch {
-    // ignore cleanup failures
-  }
-}
-
-function normalizeChapterLabel(label: string): string {
-  return normalizeWhitespace(label).toLowerCase()
-}
-
-function detectChapterHeading(line: string): string | null {
-  const normalized = normalizeWhitespace(line)
-  if (!normalized || normalized.length < 4) {
     return null
   }
-
-  const chapterMatch = normalized.match(/^chapter\s+([0-9ivxlcdm]+)[:.\-\s]+(.{3,120})$/i)
-  if (chapterMatch?.[2]) {
-    return `Chapter ${chapterMatch[1].toUpperCase()}: ${chapterMatch[2].trim()}`
-  }
-
-  const numericMatch = normalized.match(/^([0-9]+)[\.)]\s+(.{3,120})$/)
-  if (numericMatch?.[2]) {
-    return `Chapter ${numericMatch[1]}: ${numericMatch[2].trim()}`
-  }
-
-  return null
-}
-
-function detectChaptersFromPages(pages: Array<{ pageNumber: number; text: string }>): PdfChapterRange[] {
-  const candidates: Array<{ chapter: string; startPage: number }> = []
-
-  for (const page of pages) {
-    const lines = page.text.split(/\n+/).map((line) => normalizeWhitespace(line)).filter(Boolean)
-
-    for (const line of lines.slice(0, 8)) {
-      const heading = detectChapterHeading(line)
-      if (heading) {
-        candidates.push({ chapter: heading, startPage: page.pageNumber })
-        break
-      }
-    }
-  }
-
-  const deduped = Array.from(
-    new Map(candidates.map((entry) => [`${entry.startPage}:${normalizeChapterLabel(entry.chapter)}`, entry])).values(),
-  ).sort((left, right) => left.startPage - right.startPage)
-
-  if (deduped.length === 0) {
-    return []
-  }
-
-  return deduped.map((entry, index, items) => ({
-    chapter: entry.chapter,
-    startPage: entry.startPage,
-    endPage: Math.max(
-      entry.startPage,
-      (items[index + 1]?.startPage || (pages[pages.length - 1]?.pageNumber || entry.startPage + 1) + 1) - 1,
-    ),
-  }))
-}
-
-function chapterForPage(pageNumber: number, chapters: PdfChapterRange[]): string {
-  const match = chapters.find((chapter) => pageNumber >= chapter.startPage && pageNumber <= chapter.endPage)
-  return match?.chapter || "Uncategorized"
 }
 
 async function extractTextPages(pdfBuffer: Buffer): Promise<{ pages: Array<{ pageNumber: number; text: string; source: "text"; quality: number }>; totalPages: number }> {
@@ -235,11 +169,9 @@ function shouldUseOcr(page: { text: string; quality: number }): boolean {
   return words < MIN_PAGE_WORDS || page.quality < 0.65
 }
 
-export async function processBookPdf(pdfUrl: string, bookName: string): Promise<PdfProcessingResult> {
-  const { tmpPath, buffer } = await downloadPdfToTempFile(pdfUrl, bookName)
-
-  if (!tmpPath || !buffer) {
-    return {
+async function processOnce(pdfUrl: string, bookName: string): Promise<PdfProcessingResult> {
+  const buffer = await downloadPdf(pdfUrl)
+  if (!buffer) {    return {
       success: false,
       pages: [],
       chapters: [],
@@ -256,14 +188,15 @@ export async function processBookPdf(pdfUrl: string, bookName: string): Promise<
   try {
     const textExtraction = await extractTextPages(buffer)
     const textPages = textExtraction.pages
-    const totalPages = await getPdfPageCount(buffer)
+    const totalPages = textExtraction.totalPages
     const pagesNeedingOcr = textPages.filter(shouldUseOcr).map((page) => page.pageNumber)
     const ocrPages = pagesNeedingOcr.length > 0
       ? await ocrPdfPages(buffer, totalPages, { dpi: OCR_DPI, language: OCR_LANGUAGE, pageNumbers: pagesNeedingOcr })
       : Object.assign([], { failedPages: [], warnings: [] })
     const ocrByPage = new Map(ocrPages.map((page) => [page.pageNumber, page]))
     const pages = textPages.map((page) => {
-      const selected = ocrByPage.get(page.pageNumber) || page
+      const scan = ocrByPage.get(page.pageNumber)
+      const selected = scan && scan.text.length > page.text.length ? scan : page
       return { ...selected, text: cleanChunkText(selected.text) }
     })
     const source: "text" | "ocr" | "mixed" = pages.every((page) => page.source === "ocr")
@@ -330,8 +263,6 @@ export async function processBookPdf(pdfUrl: string, bookName: string): Promise<
       warnings: [],
       error: error instanceof Error ? error.message : String(error),
     }
-  } finally {
-    cleanupTempFile(tmpPath)
   }
 }
 

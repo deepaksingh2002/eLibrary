@@ -1,3 +1,5 @@
+import { refreshSession } from "../../lib/refreshSession";
+import { getApiBaseUrl } from "../../lib/apiBaseUrl";
 import {
   BaseQueryFn,
   FetchArgs,
@@ -20,7 +22,7 @@ import type {
   User,
 } from "../../types";
 
-const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const baseUrl = getApiBaseUrl();
 
 // Generic response type for API responses with explicit payload contracts.
 type ApiResponse<T = unknown> = T;
@@ -33,6 +35,7 @@ interface ReadingProgressSnapshot {
   _id?: string;
   userId?: string;
   bookId?: string | Book;
+  lastPage?: number;
   progress: number;
   status: "not-started" | "in-progress" | "completed";
   sessions: ReadingSession[];
@@ -349,26 +352,12 @@ const rawBaseQuery = fetchBaseQuery({
 
 const baseQueryWithReauth: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> =
   async (args, api, extraOptions) => {
+    const previous = useAuthStore.getState().accessToken;
+    const url = typeof args === "string" ? args : args.url;
     let result = await rawBaseQuery(args, api, extraOptions);
-
-    if (result.error?.status === 401 && useAuthStore.getState().accessToken) {
-      const refreshResult = await rawBaseQuery(
-        { url: "/api/auth/refresh", method: "POST" },
-        api,
-        extraOptions
-      );
-
-      const refreshData = refreshResult.data as RefreshResponse | undefined;
-      const accessToken = typeof refreshData?.accessToken === "string" ? refreshData.accessToken : null;
-
-      if (accessToken) {
-        useAuthStore.getState().updateToken(accessToken);
-        result = await rawBaseQuery(args, api, extraOptions);
-      } else {
-        useAuthStore.getState().logout();
-      }
+    if (result.error?.status === 401 && previous && !url.startsWith("/api/auth/")) {
+      if (await refreshSession(previous)) result = await rawBaseQuery(args, api, extraOptions);
     }
-
     return result;
   };
 
@@ -590,8 +579,8 @@ export const api = createApi({
       transformResponse: (response: ReadingProgressResponse) => response.progress,
       providesTags: (_result, _error, bookId) => [{ type: "Progress", id: bookId }],
     }),
-    updateReadingProgress: builder.mutation<ReadingProgressResponse, { bookId: string; body: { progress: number; sessionMinutes: number } }>({
-      query: ({ bookId, body }) => ({ url: `/api/progress/${bookId}`, method: "PATCH", body }),
+    updateReadingProgress: builder.mutation<ReadingProgressResponse, { bookId: string; body: { lastPage?: number; progress: number; sessionMinutes: number } }>({
+      query: ({ bookId, body }) => ({ url: `/api/progress/${bookId}`, method: "PATCH", body, keepalive: true }),
       invalidatesTags: (_result, _error, { bookId }) => [{ type: "Progress", id: bookId }, "Dashboard"],
     }),
     addBookmark: builder.mutation<ApiResponse<Record<string, unknown>>, { bookId: string; page: number; note?: string }>({

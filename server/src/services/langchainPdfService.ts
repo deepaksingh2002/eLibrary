@@ -9,7 +9,6 @@ import * as os from "os";
 import * as path from "path";
 import axios from "axios";
 import { processBookPdf } from "./pdfPipelineService";
-import { generateProductionMCQs } from "../mcq/mcqPipeline";
 import buildSummaryPrompt, { SUMMARY_SYSTEM_PROMPT } from "../prompts/summaryPrompts";
 import buildKeyPointsPrompt, { KEYPOINTS_SYSTEM_PROMPT } from "../prompts/highlightsPrompts";
 
@@ -39,6 +38,7 @@ export interface MCQQuestion {
     D: string;
   };
   correct: "A" | "B" | "C" | "D";
+  sourceQuote?: string;
   explanation: string;
   topic: string;
 }
@@ -1404,7 +1404,9 @@ export async function generateMCQ(
     return { questions: [], fallbackUsed: false };
   }
   const questionsPerChunk = Math.ceil(count / Math.min(chunks.length, 5));
-  const chunksToUse = chunks.slice(0, Math.ceil(count / questionsPerChunk));
+  const sampleSize = Math.min(chunks.length, Math.ceil(count / questionsPerChunk));
+  const chunksToUse = Array.from({ length: sampleSize }, (_, i) =>
+    chunks[Math.round(i * (chunks.length - 1) / Math.max(1, sampleSize - 1))]);
 
   console.log("[MCQ] Generating", count, "questions from", chunksToUse.length, "chunks");
 
@@ -1639,15 +1641,17 @@ function verifyMCQAnswers(questions: any[], sourceText: string): MCQQuestion[] {
     return false;
   }
 
+  if (!Array.isArray(questions)) return [];
   for (const q of questions) {
-    if (!q.question || q.question.length < 15) continue;
-    if (!q.options?.A || !q.options?.B) continue;
+    if (typeof q?.question !== "string" || q.question.trim().length < 15) continue;
     if (!["A", "B", "C", "D"].includes(q.correct)) continue;
-    if (!q.explanation || q.explanation.length < 20) continue;
-
-    const opts = [q.options.A, q.options.B, q.options.C, q.options.D];
-    const unique = new Set(opts.map((o: string) => o?.toLowerCase().trim()));
-    if (unique.size < 3) continue;
+    if (typeof q.explanation !== "string" || q.explanation.length < 20) continue;
+    if (typeof q.source_quote !== "string") continue;
+    const quote = normalizeWhitespace(q.source_quote);
+    if (quote.length < 20 || !normalizeWhitespace(sourceText).includes(quote)) continue;
+    const opts = ["A", "B", "C", "D"].map(key => q.options?.[key]);
+    if (opts.some(o => typeof o !== "string" || !o.trim())) continue;
+    if (new Set(opts.map(o => o.toLowerCase().trim())).size !== 4) continue;
 
     const genericPhrases = [
       "what is the main topic",
@@ -1697,8 +1701,9 @@ function verifyMCQAnswers(questions: any[], sourceText: string): MCQQuestion[] {
         D: (q.options.D || "").trim(),
       },
       correct: q.correct,
+      sourceQuote: quote,
       explanation: q.explanation.trim(),
-      topic: (q.topic || "General").trim(),
+      topic: String(q.topic || "General").trim(),
     };
 
     verified.push(cleanQuestion);
