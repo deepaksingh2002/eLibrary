@@ -15,5 +15,7 @@ jobs:
       - run: mkdir -p server/.cache/tessdata && cp /usr/share/tesseract-ocr/*/tessdata/eng.traineddata server/.cache/tessdata/
       - run: npm ci && npm test
         working-directory: server
-      - run: npm ci && npm run build
+      - run: npm ci && npm run lint && npm test && npm run build
+        working-directory: client
+      - run: npm ci --prefix tests && node tests/ui.mjs
         working-directory: client
